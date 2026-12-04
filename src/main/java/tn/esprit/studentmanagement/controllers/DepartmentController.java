@@ -6,7 +6,7 @@ import tn.esprit.studentmanagement.entities.Department;
 import tn.esprit.studentmanagement.entities.Enrollment;
 import tn.esprit.studentmanagement.services.DepartmentService;
 import tn.esprit.studentmanagement.services.IDepartmentService;
-
+import tn.esprit.studentmanagement.DTO.CreateDepartmentRequest;
 import java.util.List;
 
 @RestController
@@ -23,7 +23,15 @@ public class DepartmentController {
     public Department getDepartment(@PathVariable Long id) { return departmentService.getDepartmentById(id); }
 
     @PostMapping("/createDepartment")
-    public Department createDepartment(@RequestBody Department department) { return departmentService.saveDepartment(department); }
+    public Department createDepartment(@RequestBody CreateDepartmentRequest request) {
+    Department department = new Department();
+    department.setName(request.name());
+    department.setLocation(request.location());
+    department.setPhone(request.phone());
+    department.setHead(request.head());
+
+    return departmentService.saveDepartment(department);
+    }
 
     @PutMapping("/updateDepartment")
     public Department updateDepartment(@RequestBody Department department) {
