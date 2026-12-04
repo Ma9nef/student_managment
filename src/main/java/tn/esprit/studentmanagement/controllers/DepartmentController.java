@@ -1,13 +1,16 @@
 package tn.esprit.studentmanagement.controllers;
 
 import lombok.AllArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
-import tn.esprit.studentmanagement.entities.Department;
-import tn.esprit.studentmanagement.entities.Enrollment;
-import tn.esprit.studentmanagement.services.DepartmentService;
-import tn.esprit.studentmanagement.services.IDepartmentService;
+import org.springframework.web.server.ResponseStatusException;
 import tn.esprit.studentmanagement.DTO.CreateDepartmentRequest;
+import tn.esprit.studentmanagement.DTO.UpdateDepartmentRequest;
+import tn.esprit.studentmanagement.entities.Department;
+import tn.esprit.studentmanagement.services.IDepartmentService;
+
 import java.util.List;
+import java.util.NoSuchElementException;
 
 @RestController
 @RequestMapping("/Department")
@@ -24,17 +27,33 @@ public class DepartmentController {
 
     @PostMapping("/createDepartment")
     public Department createDepartment(@RequestBody CreateDepartmentRequest request) {
-    Department department = new Department();
-    department.setName(request.name());
-    department.setLocation(request.location());
-    department.setPhone(request.phone());
-    department.setHead(request.head());
+        Department department = new Department();
+        department.setName(request.name());
+        department.setLocation(request.location());
+        department.setPhone(request.phone());
+        department.setHead(request.head());
 
-    return departmentService.saveDepartment(department);
+        return departmentService.saveDepartment(department);
     }
 
     @PutMapping("/updateDepartment")
-    public Department updateDepartment(@RequestBody Department department) {
+    public Department updateDepartment(@RequestBody UpdateDepartmentRequest request) {
+        if (request.idDepartment() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "idDepartment is required");
+        }
+
+        Department department;
+        try {
+            department = departmentService.getDepartmentById(request.idDepartment());
+        } catch (NoSuchElementException e) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Department not found", e);
+        }
+
+        department.setName(request.name());
+        department.setLocation(request.location());
+        department.setPhone(request.phone());
+        department.setHead(request.head());
+
         return departmentService.saveDepartment(department);
     }
 
