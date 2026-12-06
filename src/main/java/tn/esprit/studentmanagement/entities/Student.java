@@ -1,5 +1,6 @@
 package tn.esprit.studentmanagement.entities;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.persistence.*;
 import lombok.*;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -25,6 +26,7 @@ public class Student {
     private String address;
 
     @ManyToOne
+    @JsonIgnoreProperties("students")
     private Department department;
 
     @OneToMany(mappedBy = "student")
