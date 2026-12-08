@@ -17,17 +17,28 @@ spec:
         - name: regcred   # requis uniquement si image privée
       containers:
         - name: spring-app
-          image: manef99/student-management:1.0.0-59
+          image: manef99/student-management-ci-cd:f2ab7f85e399
           imagePullPolicy: Always
           ports:
             - containerPort: 8080
-
-          # ✅ Injection PROPRE et correcte
           envFrom:
             - configMapRef:
                 name: spring-config
-            - secretRef:
-                name: spring-secret
+          env:
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-init
+                  key: MYSQL_USER
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-init
+                  key: MYSQL_PASSWORD
+          readinessProbe:
+            httpGet:
+              path: /actuator/health
+              port: 8080
 
 ---
 apiVersion: v1
