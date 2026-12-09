@@ -2,6 +2,7 @@ pipeline {
     agent any
     options {
         skipDefaultCheckout()
+        disableConcurrentBuilds()
     }
     environment {
         JAVA_HOME = '/usr/lib/jvm/java-17-openjdk-amd64'
@@ -63,7 +64,19 @@ pipeline {
 
                         printf '%s' "$DOCKER_TOKEN" |
                             docker login --username "$DOCKER_USER" --password-stdin
-                        docker push "$image"
+                        push_log="$docker_config/push.log"
+                        if ! docker push "$image" > "$push_log"; then
+                            cat "$push_log"
+                            exit 1
+                        fi
+                        cat "$push_log"
+
+                        digest=$(awk '$2 == "digest:" && $4 == "size:" { digest = $3 } END { print digest }' "$push_log")
+                        if ! printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+                            echo "Docker push did not report a valid image digest." >&2
+                            exit 1
+                        fi
+                        echo "$IMAGE_REPOSITORY@$digest" > target/published-image.txt
                     '''
                 }
             }
@@ -76,7 +89,7 @@ pipeline {
                     variable: 'KUBECONFIG'
                 )]) {
                     sh '''
-                        image="$IMAGE_REPOSITORY:$(git rev-parse --short=12 HEAD)"
+                        image=$(cat target/published-image.txt)
                         kubectl -n devops set image deployment/spring-deployment spring-app="$image"
                         kubectl -n devops rollout status deployment/spring-deployment --timeout=2m
                     '''
