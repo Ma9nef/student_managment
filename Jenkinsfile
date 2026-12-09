@@ -1,114 +1,86 @@
 pipeline {
     agent any
 
-    tools {
-        jdk 'JAVA_HOME'
-        maven 'M2_HOME'
-    }
-
     environment {
-        IMAGE_NAME = "manef99/student-management"
-        IMAGE_TAG = "1.0.0-${env.BUILD_NUMBER}"
-        K8S_DEPLOY_FILE = "spring-deployment.yaml"
+        JAVA_HOME = '/usr/lib/jvm/java-17-openjdk-amd64'
+        PATH = "${JAVA_HOME}/bin:${env.PATH}"
+        IMAGE_REPOSITORY = 'manef99/student-management-ci-cd'
     }
 
     stages {
-
-        stage('Checkout Source') {
+        stage('Checkout') {
             steps {
                 git branch: 'main',
                     url: 'https://github.com/Ma9nef/student_managment.git'
             }
         }
 
-
-     stage('Run Tests & Coverage') {
-    steps {
-        sh 'mvn clean verify'
-    }
-}
-
-stage('SonarQube Analysis') {
-    steps {
-        withSonarQubeEnv('sonarqube') {
-            withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
-                sh """
-                  mvn sonar:sonar \
-                  -Dsonar.token=$SONAR_TOKEN \
-                  -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml
-                """
-            }
-        }
-    }
-}
-
-
-        stage('Build Docker Image') {
+        stage('Build and test') {
             steps {
-                script {
-                    echo "Building Docker Image: ${IMAGE_NAME}:${IMAGE_TAG}"
-
-                    sh "docker build -t ${IMAGE_NAME}:${IMAGE_TAG} ."
-                    sh "docker tag ${IMAGE_NAME}:${IMAGE_TAG} ${IMAGE_NAME}:latest"
+                sh 'bash ./mvnw clean verify'
+            }
+            post {
+                always {
+                    junit testResults: 'target/surefire-reports/TEST-*.xml',
+                          allowEmptyResults: true
                 }
             }
         }
 
-        stage('Push Docker Image') {
+        stage('SonarQube analysis') {
             steps {
-                withCredentials([usernamePassword(credentialsId: 'docker-hub-cred', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
-                    sh """
-                        echo "$DOCKER_PASS" | docker login -u "$DOCKER_USER" --password-stdin
-
-                        docker push ${IMAGE_NAME}:${IMAGE_TAG}
-                        docker push ${IMAGE_NAME}:latest
-                    """
+                withSonarQubeEnv('sonarqube-local') {
+                    sh '''
+                        bash ./mvnw org.sonarsource.scanner.maven:sonar-maven-plugin:sonar \
+                          -Dsonar.projectKey=student-management \
+                          -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml \
+                          -Dsonar.qualitygate.wait=true \
+                          -Dsonar.qualitygate.timeout=300
+                    '''
                 }
             }
         }
 
-        stage('Update K8s Deployment File With Latest Image') {
+        stage('Build and push Docker image') {
             steps {
-                script {
-                    echo "Updating ${K8S_DEPLOY_FILE} with latest image tag..."
+                sh '''
+                    image="$IMAGE_REPOSITORY:$(git rev-parse --short=12 HEAD)"
+                    docker build -f dockerfile -t "$image" .
+                '''
 
-                    sh """
-                        sed -i 's|image: ${IMAGE_NAME}:.*|image: ${IMAGE_NAME}:${IMAGE_TAG}|g' ${K8S_DEPLOY_FILE}
-                    """
+                withCredentials([usernamePassword(
+                    credentialsId: 'docker-hub-cred',
+                    usernameVariable: 'DOCKER_USER',
+                    passwordVariable: 'DOCKER_TOKEN'
+                )]) {
+                    sh '''
+                        set +x
+                        image="$IMAGE_REPOSITORY:$(git rev-parse --short=12 HEAD)"
+                        docker_config="$(mktemp -d)"
+                        export DOCKER_CONFIG="$docker_config"
+                        trap 'rm -rf -- "$docker_config"' EXIT
 
-                    echo "Updated deployment file:"
-                    sh "cat ${K8S_DEPLOY_FILE}"
+                        printf '%s' "$DOCKER_TOKEN" |
+                            docker login --username "$DOCKER_USER" --password-stdin
+                        docker push "$image"
+                    '''
                 }
             }
         }
 
-        stage('Deploy to Kubernetes') {
+        stage('Deploy to Minikube') {
             steps {
-                script {
-                    echo "🚀 Deploying to Kubernetes..."
-
-                    sh "kubectl apply -f configmap.yaml -n devops"
-                    sh "kubectl apply -f secret.yaml -n devops"
-                    sh "kubectl apply -f mysql-deployment.yaml -n devops"
-                    sh "kubectl apply -f ${K8S_DEPLOY_FILE} -n devops"
-
-                    sh "kubectl rollout restart deployment spring-deployment -n devops"
-                    sh "kubectl get pods -n devops"
+                withCredentials([file(
+                    credentialsId: 'minikube-deploy-kubeconfig',
+                    variable: 'KUBECONFIG'
+                )]) {
+                    sh '''
+                        image="$IMAGE_REPOSITORY:$(git rev-parse --short=12 HEAD)"
+                        kubectl -n devops set image deployment/spring-deployment spring-app="$image"
+                        kubectl -n devops rollout status deployment/spring-deployment --timeout=2m
+                    '''
                 }
             }
-        }
-    }
-
-    post {
-        success {
-            echo "✅ Pipeline executed successfully. New image deployed: ${IMAGE_TAG}"
-        }
-        failure {
-            echo "❌ Pipeline failed."
-        }
-        cleanup {
-            sh "docker rmi ${IMAGE_NAME}:${IMAGE_TAG} || true"
-            sh "docker rmi ${IMAGE_NAME}:latest || true"
         }
     }
 }
