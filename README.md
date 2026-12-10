@@ -1,6 +1,6 @@
 # Student Management API
 
-A Spring Boot REST API for managing students, departments, and course enrollments. The application uses MySQL for persistence and exposes Swagger UI for exploring the API. This repository also contains a Jenkins pipeline that builds, tests, publishes, and deploys the app to a local Minikube cluster.
+A Spring Boot REST API for managing students, departments, and course enrollments. The application uses MySQL for persistence and exposes Swagger UI for exploring the API. This repository also contains a Jenkins pipeline that builds, tests, publishes, and deploys the app to a local Minikube cluster. Prometheus and Grafana provide runtime monitoring in that cluster.
 
 ```text
 GitHub main
@@ -143,6 +143,52 @@ kubectl --context=minikube -n devops rollout status deployment/spring-deployment
 
 Replace `REVISION` with the chosen number. Reopen the port forward if it disconnected and repeat the health and student-list checks. The rollback restores the Spring Pod template. MySQL data and schema changes require their own recovery plan.
 
-## Monitoring files
+## Monitor the app with Prometheus and Grafana
 
-The app exposes Prometheus metrics at `/actuator/prometheus`. [prometheus.yaml](prometheus.yaml) and [prometheus-config.yaml](prometheus-config.yaml) contain an optional Prometheus deployment and scrape configuration. The Jenkins pipeline deploys the Spring app.
+Spring Boot exposes Micrometer metrics at `/actuator/prometheus`. Prometheus scrapes the Spring Service every 15 seconds under the job `spring-backend`. Grafana queries those metrics to show JVM, database connection pool, and HTTP statistics.
+
+### Deploy Prometheus
+
+Run these from the repository root with the Spring Deployment ready in Minikube. Create the namespace once, then apply the [scrape configuration](prometheus-config.yaml) and [Prometheus resources](prometheus.yaml).
+
+```bash
+kubectl --context=minikube create namespace monitoring
+kubectl --context=minikube apply -f prometheus-config.yaml -f prometheus.yaml
+kubectl --context=minikube -n monitoring rollout status deployment/prometheus --timeout=5m
+```
+
+If the namespace already exists, continue with `apply`. To open Prometheus in your browser, keep this port forward running in its own terminal:
+
+```bash
+kubectl --context=minikube -n monitoring port-forward service/prometheus-service 9090:9090
+```
+
+Open [Prometheus Targets](http://localhost:9090/targets) and confirm that `spring-backend` shows **UP**. In the [query page](http://localhost:9090/query), `up{job="spring-backend"}` should return `1`. If the target shows **DOWN**, check **Last Error** and confirm the Spring Pod is ready in `devops`.
+
+### Run Grafana and connect Prometheus
+
+```bash
+kubectl --context=minikube -n monitoring create deployment grafana --image=grafana/grafana --port=3000
+kubectl --context=minikube -n monitoring rollout status deployment/grafana --timeout=5m
+kubectl --context=minikube -n monitoring port-forward deployment/grafana 3000:3000
+```
+
+Create the Deployment once. Keep the port-forward terminal open, then open [Grafana](http://localhost:3000/). On the first login, use `admin` for both fields and change the password when prompted.
+
+1. Go to **Connections → Data sources → Add new data source** and choose **Prometheus**.
+2. Set **Prometheus server URL** to `http://prometheus-service.monitoring.svc.cluster.local:9090` and click **Save & test**. Grafana uses the Service inside the cluster, independently of the Prometheus port forward.
+3. In **Explore**, select Prometheus and run `up{job="spring-backend"}`. A result of `1` verifies the connection all the way from Grafana to Spring's scrape target.
+
+This lab deployment uses Grafana's default local storage inside the container. Settings and imported dashboards can be lost when Kubernetes replaces the Pod.
+
+### Import the Spring Boot dashboard and check HTTP metrics
+
+1. In Grafana, open **Dashboards → New → Import**, enter dashboard ID **20727**, and click **Load**. [Spring Boot 3.x Statistics template](https://grafana.com/grafana/dashboards/20727-spring-boot-3-x-statistics/)
+2. In **DS_PROMETHEUS**, select your Prometheus data source and click **Import**. If needed, select `spring-service.devops.svc.cluster.local:8080` in the **Instance** filter.
+3. Open **HTTP Statistics**. With the [Spring port forward](#verify-a-release-and-roll-back) running, reload the [student list](http://localhost:8083/students/getAllStudents) a few times. Wait for the next scrape and refresh Grafana. Look for `GET [200] - /students/getAllStudents` in **Request Count** and **Response Time**.
+
+If the HTTP panels are empty, check the raw request counter in Grafana **Explore**. A value confirms Prometheus has samples for the endpoint. Panels that calculate a rate need at least two samples.
+
+```promql
+http_server_requests_seconds_count{job="spring-backend", uri="/students/getAllStudents"}
+```
