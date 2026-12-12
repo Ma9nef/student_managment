@@ -29,7 +29,7 @@ pipeline {
             }
         }
 
-        stage('SonarQube analysis') {
+        stage('SonarQube Quality Gate') {
             steps {
                 withSonarQubeEnv('sonarqube-local') {
                     sh '''
